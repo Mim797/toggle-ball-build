@@ -1,0 +1,59 @@
+name: build-apk
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: get toggleball sources
+        run: |
+          git clone --depth 1 https://github.com/Mim797/pally-shorts.git src
+          cp -r src/toggleball .
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: android sdk + licenses (preinstalled)
+        run: |
+          SDKMAN=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          if [ -n "$SDKMAN" ]; then
+            yes | "$SDKMAN" --licenses >/dev/null 2>&1 || true
+            yes | "$SDKMAN" "platforms;android-34" "build-tools;34.0.0" >/dev/null 2>&1 || true
+          fi
+          ls "$ANDROID_HOME/platforms" || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: build debug APK
+        working-directory: toggleball
+        run: gradle --no-daemon assembleDebug
+
+      - name: upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: toggle-ball-apk
+          path: toggleball/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp toggleball/app/build/outputs/apk/debug/app-debug.apk toggleball.apk
+          SIZE=$(stat -c%s toggleball.apk)
+          echo "APK size: $SIZE bytes"
+          gh release delete apk-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create apk-latest toggleball.apk --title "toggle-ball APK" --notes "APK size: $SIZE bytes"
